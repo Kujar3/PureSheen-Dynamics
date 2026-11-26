@@ -1,19 +1,20 @@
 # Linux-Umsetzung: Arbeitsstand und Restarbeit
 
-Stand: 26.11., Sitzung 1. Diese Datei ist der Übergabe-Zustand für eine neue Sitzung.
+Stand: 27.11., Sitzung 2. Diese Datei ist der Übergabe-Zustand für eine neue Sitzung.
 Die Messwerte selbst stehen in `docs/linux-deploy-analyse.md` (197 Zeilen, mitgecommittet).
 
 ## Kurzfassung
 
 Linux läuft. Kein CMake-Wechsel, keine Ports in `src/` außer einer Stelle. Alles gebaut:
 20 VST3, 20 CLAP, Standalone, Connector-Helfer. Alle Tests grün, pluginval grün,
-clap-validator bei 19 von 20 Plugins komplett grün. Verbleibende Arbeit: ein einziger
-CLAP-Parameter der Suite, der einen Zustand nicht exakt überlebt, Warnungen aufräumen,
-und Verpackungsformen für Verwaltungen (`.deb`, AppImage).
+clap-validator grün — auch der eine Parameter, der in Sitzung 1 noch hängen geblieben war
+(Sitzung 2, unten). Verbleibende Arbeit: Warnungen aufräumen, pluginval-Berichte für alle
+20 VST3, und Verpackungsformen für Verwaltungen (`.deb`, AppImage).
 
 ## Repo-Zustand
 
-Vier neue Commits auf `main`, Arbeitsbereich sauber, **nichts gepusht**. `origin` ist
+Vier neue Commits auf `main`, dazu **ein ungecommitteter Fix** (Zustands-Rundlauf, unten);
+Arbeitsbereich sonst sauber, **nichts gepusht**. `origin` ist
 `https://github.com/Kujar3/PureSheen-Dynamics.git`, das Repo gehört nicht uns.
 
     04398dc Linux: what the port costs, with the numbers measured today
@@ -45,7 +46,9 @@ oder, ohne eigenen Zugang: `git format-patch c1457df..main` bzw.
 | `tools/bridge/test_bridge.py` | 696 bestanden |
 | `PureSheenDev bridgetest` / `importtest` | 128 bestanden / alle bestanden |
 | pluginval, Strenge 10, Suite | SUCCESS, 25 Prüfgruppen (Editor über X11) |
-| clap-validator, alle 20 CLAPs, `--in-process` | 19 komplett fehlerfrei, Suite: 3 FAILED, ein Parameter |
+| clap-validator, alle 20 CLAPs, `--in-process` | 19 komplett fehlerfrei; Suite: 3 FAILED (Sitzung 1) — nach dem Fix bestanden (Sitzung 2) |
+| clap-validator, Suite nach dem Fix | 44 Prüfungen, 0 Fehler, 1 Warnung, 11 übersprungen (Note-/FX-Tests, Feature fehlt bewusst) |
+| clap-validator, `PureSheen Match EQ` nach dem Fix | 44 Prüfungen, 0 Fehler |
 | Paket | `dist/PureSheen-Complete-1.3.0-Linux.tar.xz`, 240 MB, 111 Einträge, 43 s |
 | Installierer | aus `build-linux` und aus dem Paketlayout, `--only vst3`, `--only clap`, Update-Lauf, `--system` ohne Root bricht korrekt ab |
 
@@ -109,41 +112,90 @@ Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
     # Probefahrt ohne den echten Rechner anzufassen:
     HOME=/tmp/fakehome bash scripts/install-plugin.sh --from <ordner>
 
+## Sitzung 2: der eine Parameter, der einen Zustand nicht überlebte
+
+Ausgangspunkt (Sitzung 1): `clap-validator validate` meldete bei der Suite drei Fehler,
+immer derselbe Parameter —
+
+    Match EQ Low Cutoff (B) (meq.b.lo, clap id 3711867268)   20.00 (0.0000) vs 20.04 (0.0734)
+
+Der Validator sagt nur, dass der gespeichte Zustand nicht wieder herauskommt, nicht an
+welchem Schritt der Wert verschwindet. Entschieden ist die Frage mit einem kleinen
+eigenen CLAP-Host: `tools/clapstate/ProbeTool.cpp` (Ziel `ProbeTool`, nur POSIX, dlopen auf
+eine fertige `.clap`, ohne JUCE — er sieht das Plugin genau wie eine DAW). Er setzt Werte,
+speichert, lädt in eine frische Instanz und druckt, welche Werte zwischen `set`, `proc`,
+`save`, `load`, `proc2` und `resave` wandern:
+
+    cd build-linux && ninja ProbeTool
+    ./ProbeTool_artefacts/Release/ProbeTool \
+      "PureSheen_artefacts/Release/CLAP/PureSheen Dynamics.clap" --set "Low Cutoff (B)=0.0001"
+
+Zeile für Zeile: der gespeicherte Wert war richtig, die frische Instanz behielt ihre
+Voreinstellung. Der Ladevorgang hatte den Parameter gar nicht gesetzt.
+
+Ursache A — `psplug::sameValue` in `src/plugin/PluginState.cpp`. Beim Laden vergleicht
+dieser Helfer den gespeicherten Wert mit dem, was die frische Instanz gerade hält, und
+überspringt einen Parameter, der "schon gleich" ist. Die Toleranz war
+`1e-5 × (max − min)` **im plain-Wert**: bei 20 Hz .. 20 kHz sind das 0,2 Hz. Ein
+gespeicherter Low Cutoff von 20,04 Hz galt damit gegen die Voreinstellung 20 Hz als
+identisch und wurde nicht gesetzt. Auf einer logarithmischen Kurve ist ein Abstand in
+plain-Werten am flachen Ende maßstabslos groß und am steilen viel zu klein. Jetzt wird die
+Toleranz auf der Kurve gemessen, die auch der Host adressiert (`|norm(a) − norm(b)| ≤
+1e-5`, dieselbe Formel wie `range.setSkewForCentre`); lineare Bereiche behalten ihr
+verhalten. Nebenbei ist damit ein Wert am unteren Rand nicht mehr "gleich", der eine
+echte Stufe weiter ist — bei 20 Hz ist 1 ULP = 1,9e-6 Hz = 7e-7 des 0..1-Bereichs.
+
+Ursache B — `writeReloadStableValues` in `src/plugin/PluginProcessor.cpp`. Der gespeicherte
+Wert kam aus dem APVTS-ValueTree, und dem Baum fehlt manchmal die allerletzte Änderung:
+JUCE verwirft in der Parameter-Meldung Änderungen, die unter der Maschinengenauigkeit des
+aktuellen Werts liegen (relativ, hier 2,4e-6), und eine ULP-Stufe auf einer Log-Kurve ist
+kleiner als diese Grenze. Bei 20 Hz stand im Baum die alte Zahl, während der Host über
+CLAP längst die neue las. Die Saveroute liest den Wert jetzt aus dem Parameter-Objekt und
+schreibt den Fixpunkt des Rundlaufs `normiert → plain → normiert` in den Zustand, damit
+Save → Load → Save byte-identisch wird. Nur auf dieser Route: interne Rundläufe (Presets,
+Snapshots, Undo, Assistent, `importChains`) bleiben unberührt. Zusätzlich steht an der
+Ladestelle (`PluginProcessor.cpp:1198`) ein Kommentar, welche Toleranz dort überspringt.
+
+Die beiden Verdächtigen aus Sitzung 1 sind damit vom Tisch: `orderRegion(2^(1/6))` in
+`src/dsp/ParamTable.cpp:1220-1232` bleibt unverändert (sie legt die unterste Stufe nur
+genau auf die Bereichsgrenze, und genau dort fiel der Fehler auf), und im CLAP-Wrapper ist
+nichts geändert worden. Der Fehler hing an der Kurve, nicht am Modul: in der Suite fiel
+nur dieser eine Parameter auf, und `PureSheen Equalizer` (kein Knick im Regelbereich)
+bestand alle Prüfungen auch vor dem Fix.
+
+Ergebnis nach Neubau, mit demselben Werkzeugstand:
+
+- `clap-validator validate` Suite: 44 Prüfungen, **0 Fehler**, 1 Warnung, 11 übersprungen
+  (Note-/FX-Prüfungen; das Feature gibt es bewusst nicht). Vorher: 3 FAILED
+  (state-reproducibility basic / byte-exact / buffered).
+- `clap-validator validate` `PureSheen Match EQ`: 0 Fehler.
+- `ProbeTool --random --process --repeat 2` auf der Suite: 926 Parameter, 0 echte
+  Verschiebungen, Zustand nach dem zweiten Durchlauf byte-identisch.
+- `PureSheenDev selftest`: 386 Prüfen, 0 Fehler (230 s); `CoreTests` unverändert grün.
+
+Eine Restverschiebung, bewusst nicht behoben: drei Parameter kehren aus dem Zustand um
+5–6 ULP zurück (≈ 2e-8 im normierten Wert, angezeigter Text identisch). Der Rundlauf
+`normiert → plain → normiert` ist auf geknickten Bereichen nicht exakt umkehrbar, und der
+Zustand speichert bewusst den plain-Wert (lesbar, versionsstabil). `clap-validator`
+akzeptiert das; `ProbeTool` weist solche Werte separat als `curve` aus, damit echte Fehler
+sichtbar bleiben. Ebenso bewusst nicht geändert: der Probe-Host setzt bei `--random` für
+geknickte (stepped) Parameter nur ganze Zahlen — ein 0,03 für einen Schalter ist ein Wert,
+den kein Host senden kann, und das Schnappen beim Laden wäre ein vom Werkzeug erfundener
+Fehler.
+
 ## Noch zu tun, in sinnvoller Reihenfolge
 
-1. **Der eine CLAP-Fehler in der Suite.** clap-validator meldet beim Zustandsvergleich
-   nur diesen Parameter, in drei Prüfungen (`state-reproducibility-basic`, `-byte-exact`,
-   `-buffered`):
-
-       Match EQ Low Cutoff (B)  (meq.b.lo, clap id 3711867268)  20.00 (0.0000) vs 20.04 (0.0734)
-
-   Das Einmodul-`PureSheen Match EQ` besteht dieselben Prüfungen, alle internen
-   Rundlauf-Tests sind grün. Zwei Verdächtige, bisher nicht entschieden:
-   - `orderRegion (s.lowHz, s.highHz, 20.0f, 20000.0f, 2^(1/6))` in
-     `src/dsp/ParamTable.cpp:1220-1232`, beim Laden aufgerufen in `readMatchEqParams`
-     (Zeile 1574). Eine Regel, die beim Speichern schon galt und beim zweiten Anwenden
-     weiterschiebt, macht Zustände nicht exakt reproduzierbar. Die Zahl 20.04 passt nicht
-     exakt zu diesem Zweig (sichtbarer Zweig ergibt 22.45 oder 17817, nicht 20.04).
-   - Indexabbildung im CLAP-Wrapper der Suite (`third_party/clap-juce-extensions`,
-     `src/wrapper/clap-juce-wrapper.cpp`): liest der Wrapper für diese ID einen Nachbarn,
-     erscheint genau ein einzelner, knapp falscher Wert.
-
-   Entscheidungstest: Suite-Zustand mit `meq.a.lo = 1000` und `meq.b.lo = 5000` speichern,
-   neu laden, beide Werte vergleichen. Über die Bridge (`tools/bridge/`) oder über einen
-   CoreTest, der die Suite als `AudioProcessor` erzeugt und `getStateInformation` /
-   `setStateInformation` durchspielt — die vorhandenen Rundlauftests machen das für
-   Einzelmodule schon.
-2. **Warnungen vor `-Werror`.** 560 Stellen, davon 389 `-Wfloat-equal`, dazu
+1. **Warnungen vor `-Werror`.** 560 Stellen, davon 389 `-Wfloat-equal`, dazu
    `-Woverloaded-virtual` (auch in `src/plugin/Bridge.cpp` bei `getParameter`),
    `-Wswitch-enum`, `-Wsign-conversion`. CI läuft bewusst ohne `-Werror`.
-3. **pluginval für alle 20 VST3.** Lokal nur die Suite gelaufen; der Workflow lässt alle
+2. **pluginval für alle 20 VST3.** Lokal nur die Suite gelaufen; der Workflow lässt alle
    laufen (Bericht, nicht Gate). Nach dem ersten CI-Lauf die Berichte ansehen.
-4. **Windows/macOS gegenprüfen.** Die Codeänderung steckt in `#if JUCE_LINUX`, der
-   Workflow ändert an bestehenden Jobs nichts. Ein Lauf der bestehenden Workflows nach dem
-   Merge genügt als Sicherheit.
-5. **Verpackungsformen.** `.deb` (oder AppImage/Flatpak) für Rechnerpflege; die
+3. **Windows/macOS gegenprüfen.** Die Codeänderungen von Sitzung 1 und 2 stecken in
+   `#if JUCE_LINUX` bzw. in sharedem Code (`PluginState.cpp`) — der zweite Teil braucht
+   einen Lauf der bestehenden Workflows, bevor er auf den Mac-Zweig trifft.
+4. **Verpackungsformen.** `.deb` (oder AppImage/Flatpak) für Rechnerpflege; die
    jetzige Grundlage (Streuordner + `install-plugin.sh`) funktioniert ohne sie.
-6. **Optionen, nicht angefangen:** LV2/LADSPA, natives ARM64, eine Seite
+5. **Optionen, nicht angefangen:** LV2/LADSPA, natives ARM64, eine Seite
    `docs/linux-support.md` im Repo (die gibt es nicht; die Anleitung für Anwendende ist
    `installer/Linux-How-to-install.txt` im Paket, englisch wie die macOS-Version).
 
@@ -170,10 +222,11 @@ Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
 ## Neuer Anfang: was zuerst lesen, welche Befehle dann
 
 1. Diese Datei, dann `docs/linux-deploy-analyse.md` (Messwerte und Begründungen).
-2. `git log --oneline -6`, `git status --short` — die vier Commits sind der ganze Stand.
+2. `git log --oneline -6`, `git status --short` — die vier Commits sind der Stand von
+   Sitzung 1; der Fix von Sitzung 2 (drei Dateien + `tools/clapstate/`) liegt als
+   Arbeitsbereich davor und will committet sein.
 3. Prüfen, ob `/tmp/psprobe` noch da ist (`ls /tmp/psprobe`). Wenn nicht: Abschnitt
    „Buildumgebung“ von oben. `build-linux/` (1,2 GB) und `dist/` (987 MB) sind
    gitignore-abgedeckt und überleben, solange nicht gelöscht wird.
-4. Erste Aufgabe ist Aufgabe 1 oben: der `meq.b.lo`-Nachweis. Ein Testschritt, der
-   A und B klar unterschiedliche Werte speichert und lädt, entscheidet zwischen
-   Lade-Kopplung und Wrapper-Abbildung.
+4. Erste Aufgabe ist Aufgabe 1 oben (Warnungen). Der CLAP-Zustand ist entschieden; wer ihn
+   nachprüfen will: `ninja ProbeTool` und die `clap-validator`-Zeilen oben.
