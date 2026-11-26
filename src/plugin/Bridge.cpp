@@ -383,12 +383,25 @@ void Bridge::setAllowed (bool allowed)
 juce::File Bridge::findHelper()
 {
     // Windows: the installer's folder in Program Files. macOS: /Applications/PureSheen Dynamics, as the Mac download's
-    // "How to install.txt" says. Either: next to the registration folder, for a helper copied by hand.
+    // "How to install.txt" says. Linux: /usr/local/bin (all users) or the user's own data folder, as the Linux
+    // download's "How to install.txt" says. Either: next to the registration folder, for a helper copied by hand.
    #if JUCE_WINDOWS
     const juce::String name ("PureSheenBridge.exe");
    #else
     const juce::String name ("PureSheenBridge");
    #endif
+   #if JUCE_LINUX
+    // globalApplicationsDirectory is "/usr" on Linux, and nothing puts a "PureSheen Dynamics" folder there. The Linux
+    // download's "How to install.txt" names /usr/local/bin (all users); a single-user install puts the helper next to
+    // the registration folder, which is what is reported when neither exists.
+    const auto local = juce::File ("/usr/local/bin").getChildFile (name);
+    if (local.existsAsFile())
+        return local;
+    const auto home = bridge::folder().getSiblingFile (name);
+    if (home.existsAsFile())
+        return home;
+    return home;
+   #else
     const auto installed = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory)
                                .getChildFile ("PureSheen Dynamics")
                                .getChildFile (name);
@@ -396,6 +409,7 @@ juce::File Bridge::findHelper()
         return installed;
     const auto copied = bridge::folder().getSiblingFile (name);
     return copied.existsAsFile() ? copied : installed;
+   #endif
 }
 
 void Bridge::useFolder (const juce::File& folderToUse)
