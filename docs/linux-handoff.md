@@ -88,7 +88,7 @@ CLAP braucht den Pin und den Patch (beides eingecheckt bzw. im Repo):
 Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
 
     /tmp/psprobe/clapval/clap-validator     v0.4.1-127-g152b982 (ubuntu-22.04-Freigabe)
-    /tmp/psprobe/pluginval/                 pluginval für Linux
+    /tmp/psprobe/pluginval/pluginval        pluginval 1.0.6 für Linux (freistehend, kein Starter)
     Logblätter: vst3-build.log, tools-build.log, clap-build.log, pluginval.log,
                 singles-build.log, singles-build2.log, clone.log
 
@@ -98,8 +98,13 @@ Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
     ./PureSheenDev_artefacts/Release/PureSheenDev selftest
     ./PureSheenDev_artefacts/Release/PureSheenDev bridgetest
     python3 ../tools/bridge/test_bridge.py
-    /tmp/psprobe/pluginval/run-pluginval.sh   # oder PluginVal, Strenge 10, gegen die Suite
-    xvfb-run -a ./PluginVal -v 10 -s 10 "build-linux/PureSheen_artefacts/Release/VST3/PureSheen Dynamics.vst3"
+    # pluginval. Kein xvfb-run installiert; ein Bildschirm läuft schon (DISPLAY=:10.0),
+    # und der CI-Schritt benutzt denselben Aufruf ohne Starter:
+    /tmp/psprobe/pluginval/pluginval --validate --strictness-level 10 --timeout-ms 30000 \
+      --output-file /tmp/pluginval-suite.txt \
+      "build-linux/PureSheen_artefacts/Release/VST3/PureSheen Dynamics.vst3"
+    # pluginval niemals laufen lassen, während ninja an derselben .so schreibt: die halbfertige
+    # Datei lädt, und der Bericht lautet "No types found" statt einem echten Ergebnis.
     # clap-validator, alle 20, über die Produktliste:
     while IFS=, read -r id name _; do [ -n "$id" ] || continue
       if [ "$id" = suite ]; then t=PureSheen; else t="PureSheen_$id"; fi
@@ -217,14 +222,15 @@ Fehler.
 - Eine Plugin-`.so` braucht zum Linken kein X11 (JUCE 8 öffnet es spät), aber pluginval mit
   Editorprüfungen braucht einen Bildschirm (`xvfb-run` in der CI).
 - Ein `0`-Byte-`.so` im Buildordner heißt: Linker noch am Arbeiten oder vom Speicherdruck
-  umgebracht. Paketprüfung meldet das zu Recht.
+  umgebracht. Paketprüfung meldet das zu Recht. Dieselbe Ursache, anderes Symptom: eine
+  halb geschriebene `.so` lädt, und pluginval meldet "No types found" — erst der Lauf nach
+  dem Ende von `ninja` sagt etwas über das Plugin.
 
 ## Neuer Anfang: was zuerst lesen, welche Befehle dann
 
 1. Diese Datei, dann `docs/linux-deploy-analyse.md` (Messwerte und Begründungen).
-2. `git log --oneline -6`, `git status --short` — die vier Commits sind der Stand von
-   Sitzung 1; der Fix von Sitzung 2 (drei Dateien + `tools/clapstate/`) liegt als
-   Arbeitsbereich davor und will committet sein.
+2. `git log --oneline -7`, `git status --short` — die ersten fünf Commits sind Sitzung 1,
+   `bbe1260` und `4735107` sind der Zustandsfix und seine Notiz aus Sitzung 2.
 3. Prüfen, ob `/tmp/psprobe` noch da ist (`ls /tmp/psprobe`). Wenn nicht: Abschnitt
    „Buildumgebung“ von oben. `build-linux/` (1,2 GB) und `dist/` (987 MB) sind
    gitignore-abgedeckt und überleben, solange nicht gelöscht wird.
