@@ -246,6 +246,22 @@ Nicht geändert: `scripts/install-plugin.ps1` (Windows) installiert weiterhin nu
 die macOS-Pakete kennen kein Skript zum Ablegen — dort liegt die Anleitung als Textdatei im
 Paket. Nachziehen, wenn die Einzelmodule auf Windows genauso erreichbar sein sollen.
 
+## Nachtrag: die Verbindung ist kein Claude-Ding
+
+Der Connector (`PureSheenBridge`) ist ein normaler MCP-Server über stdin/stdout; „Claude“ steckt nur in Menütext,
+Beschriftung und Ordnername. Jeder Klient, der einen MCP-Server über stdin/stdout starten kann, kann die Suite steuern
+(Cursor, Windsurf, Codex CLI, Gemini CLI, jeder MCP-SDK-Klient). `initialize` gibt dem Klienten die Protokollversion
+zurück, die er nennt (vier bekannte), nur die `tools`-Fähigkeit und die Dienstanweisung; Ergebnisse kommen als
+`content[].text` mit einzeiligem JSON auf vier Nachkommastellen. 35 Werkzeuge; `--tools` listet sie. Die Gegenstelle im
+Plugin hat nur die Suite, die neunzehn Einzelmodule haben keine. Der einzige Schutz ist das Token in der
+Registrierungsdatei im Einstellungsordner, deshalb lauscht das Plugin nur auf `127.0.0.1`, und der Schalter
+(Optionen > Claude) ist aus, bis er eingeschaltet wird — gemeinsam für alle Instanzen und alle Klienten, maximal vier
+Verbindungen zugleich.
+
+Alles davon steht jetzt in `docs/claude-connector.md` (englisch, neben dem README-Abschnitt „Working with Claude“),
+davor war es nur im Code kommentiert. Die zwei Menüpunkte unter Optionen > Claude setzen übrigens genau das aufs
+Klemmbrett, was auch ein anderer Klient braucht: einen `mcpServers`-Block.
+
 ## Noch zu tun, in sinnvoller Reihenfolge
 
 1. **Warnungen vor `-Werror`.** 560 Stellen, davon 389 `-Wfloat-equal`, dazu
