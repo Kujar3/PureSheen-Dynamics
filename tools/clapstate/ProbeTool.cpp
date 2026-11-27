@@ -348,7 +348,9 @@ int main (int argc, char** argv)
         params[i].def = info.default_value;
         params[i].stepped = (info.flags & CLAP_PARAM_IS_STEPPED) != 0;
     }
-    std::printf ("plugin: %s, %u parameters\n", params.empty() ? "?" : params[0].module.c_str(), count);
+    // Not params[0].module: the first parameter of these plugins sits in no module at all, which read as a
+    // blank plugin name. The descriptor line above already names the plugin.
+    std::printf ("parameters: %u\n", count);
     if (listParams)
     {
         for (uint32_t i = 0; i < count; ++i)

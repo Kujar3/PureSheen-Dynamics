@@ -43,12 +43,11 @@ oder, ohne eigenen Zugang: `git format-patch c1457df..main` bzw.
 | `ninja PureSheenSingles` | 33/33 Ziele, 0 Fehler, 20 VST3 + 20 CLAP + Standalone + Bridge |
 | `CoreTests` | 709 Prüffälle, 0 Fehler |
 | `PureSheenDev selftest` | 1147 Produkttests, 386 Selbsttests, 0 Fehler; kein Heap im `processBlock` |
-| `tools/bridge/test_bridge.py` | 696 bestanden |
-| `PureSheenDev bridgetest` / `importtest` | 128 bestanden / alle bestanden |
-| pluginval, Strenge 10, Suite | SUCCESS, 25 Prüfgruppen (Editor über X11) |
-| clap-validator, alle 20 CLAPs, `--in-process` | 19 komplett fehlerfrei; Suite: 3 FAILED (Sitzung 1) — nach dem Fix bestanden (Sitzung 2) |
-| clap-validator, Suite nach dem Fix | 44 Prüfungen, 0 Fehler, 1 Warnung, 11 übersprungen (Note-/FX-Tests, Feature fehlt bewusst) |
-| clap-validator, `PureSheen Match EQ` nach dem Fix | 44 Prüfungen, 0 Fehler |
+| `tools/bridge/test_bridge.py` | 696 bestanden (erster Lauf überhaupt; der CI-Schritt dazu lief nie, siehe Falle unten) |
+| `PureSheenDev bridgetest` / `importtest` / `automationtest` | 128 bestanden / alle bestanden / 99 bestanden |
+| pluginval, Strenge 10, alle 20 VST3 (lokal) | 20× SUCCESS, je 25 Prüfgruppen (Editor über das laufende X11, DISPLAY=:10.0) |
+| clap-validator, alle 20 CLAPs, `--in-process` | 20× 44 Prüfungen, 0 Fehler. Pro Modul eine Warnung und 11 übersprungen: die Warnung kommt aus `state-invalid-random` (3×1 MB Zufallsbytes, der Wrapper meldet einen erfundenen `plugin_id` — gewollt, prüfen soll nur "kein Absturz"), die Übersprünge sind Note-/FX-Prüfungen für Features, die es bewusst nicht gibt |
+| ProbeTool, Suite / Dynamic EQ / Multiband / Passive EQ | 926 / 198 / 147 / 44 Parameter: 0 Verschiebungen über `set → proc → save → load → proc2 → resave`, Zweitsave byte-identisch |
 | Paket | `dist/PureSheen-Complete-1.3.0-Linux.tar.xz`, 240 MB, 111 Einträge, 43 s |
 | Installierer | aus `build-linux` und aus dem Paketlayout, `--only vst3`, `--only clap`, Update-Lauf, `--system` ohne Root bricht korrekt ab |
 
@@ -193,8 +192,11 @@ Fehler.
 1. **Warnungen vor `-Werror`.** 560 Stellen, davon 389 `-Wfloat-equal`, dazu
    `-Woverloaded-virtual` (auch in `src/plugin/Bridge.cpp` bei `getParameter`),
    `-Wswitch-enum`, `-Wsign-conversion`. CI läuft bewusst ohne `-Werror`.
-2. **pluginval für alle 20 VST3.** Lokal nur die Suite gelaufen; der Workflow lässt alle
-   laufen (Bericht, nicht Gate). Nach dem ersten CI-Lauf die Berichte ansehen.
+2. **Ein echter CI-Lauf mit den Prüfern.** Der pluginval-Schritt in
+   `.github/workflows/linux.yml` hatte eine kaputte Argumentreihenfolge und hat deshalb nie
+   ein einziges Plugin geprüft (Eintrag in den Fallstricken). Jetzt ist er berichtigt und
+   prüft nach, ob wirklich Testgruppen gelaufen sind. Nach dem ersten Lauf mit
+   `inputs.validators: true` die hochgeladenen Berichte ansehen.
 3. **Windows/macOS gegenprüfen.** Die Codeänderungen von Sitzung 1 und 2 stecken in
    `#if JUCE_LINUX` bzw. in sharedem Code (`PluginState.cpp`) — der zweite Teil braucht
    einen Lauf der bestehenden Workflows, bevor er auf den Mac-Zweig trifft.
@@ -209,6 +211,13 @@ Fehler.
 - `readelf -h` schreibt die Feldnamen in der aktuellen Locale; auf einem deutschen System
   „Maschine:“. Jede Prüfung, die nach `Machine:` greppt, braucht `LC_ALL=C`. Sonst fällt
   sie still durch.
+- pluginval nimmt den Pluginpfad als **letztes** Argument. Mit `--validate` davor will es den
+  Pfad direkt hinter `--validate` sehen und antwortet auf alles: "Expected a plugin path for
+  the --validate option" — Exit-Code 1, keine Testgruppe, keine Aussage über das Plugin. Da
+  der CI-Schritt auf `continue-on-error` steht, sah der Job trotzdem grün aus und hat
+  zwanzigmal nichts geprüft. Der Workflow ruft pluginval jetzt ohne `--validate` auf und
+  verlangt anschließend `Completed tests in` im Protokoll, damit ein leerer Lauf nicht als
+  Erfolg zählt.
 - `m="$(readelf … | sed …)"` beendet mit `set -euo pipefail` das Skript an der
   Zuweisung — **bevor** die Fehlermeldung ausgegeben wird. Deshalb `|| true` an der
   Zuweisung. Genau das war der erste, verstummte Abbruch mit Code 1.

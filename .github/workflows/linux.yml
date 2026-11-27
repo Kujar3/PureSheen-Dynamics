@@ -158,8 +158,13 @@ jobs:
             if [ "$id" = "suite" ]; then target="PureSheen"; else target="PureSheen_$id"; fi
             plug="build-linux/${target}_artefacts/Release/VST3/$name.vst3"
             [ -d "$plug" ] || continue
-            if xvfb-run -a /tmp/pluginval/pluginval --validate --strictness-level 10 --timeout-ms 30000 \
-                 --output-file "$GITHUB_WORKSPACE/pluginval-$id.txt" "$plug" > "pluginval-$id.log" 2>&1; then
+            # pluginval takes the path as the last argument; with "--validate" in front of the other
+            # options it wants the path immediately after it and answers "Expected a plugin path for
+            # the --validate option" for every plugin - which used to look like a passing run here.
+            # The "Completed tests in" check is what keeps a broken invocation from counting as success.
+            if xvfb-run -a /tmp/pluginval/pluginval --strictness-level 10 --timeout-ms 30000 \
+                 --output-file "$GITHUB_WORKSPACE/pluginval-$id.txt" "$plug" > "pluginval-$id.log" 2>&1 \
+               && grep -q "Completed tests in" "pluginval-$id.log"; then
               echo "pluginval passed: $name"
             else
               echo "pluginval FAILED: $name"; tail -n 30 "pluginval-$id.log" "pluginval-$id.txt" 2>/dev/null; failed=1
