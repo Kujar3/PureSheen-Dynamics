@@ -1,5 +1,9 @@
 # The connector: what PureSheenBridge is, and which programs can use it
 
+(This file ships next to `PureSheenBridge` as "About the connector (any MCP client).txt"; in the repository it is
+`docs/claude-connector.md`. A few paragraphs name source files and test commands - those are for someone reading the
+source, and can be skipped.)
+
 The plugin menu and the installers say "Claude", and the settings folder is called `Claude bridge`. That is naming, not a
 limit: the connector is a plain [MCP](https://modelcontextprotocol.io) server, and any program that can start an MCP
 server over stdin/stdout can drive the suite — Claude Desktop and Claude Code, Cursor, Windsurf, Codex CLI, Gemini CLI,

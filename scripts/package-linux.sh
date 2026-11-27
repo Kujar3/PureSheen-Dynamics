@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Packages a Linux Release build (see .github/workflows/linux.yml) into one .tar.xz with every plugin:
 #   <out>/PureSheen-Complete-<version>-Linux.tar.xz
-#     VST3/*.vst3, CLAP/*.clap, Standalone/PureSheen Dynamics, Claude connector (optional)/PureSheenBridge,
+#     VST3/*.vst3, CLAP/*.clap, Standalone/PureSheen Dynamics, Claude connector (optional)/PureSheenBridge
+#     and its note, Claude connector (optional)/About the connector (any MCP client).txt,
 #     How to install.txt, install-plugin.sh, LICENSE.txt, THIRD-PARTY-NOTICES.txt
 # Checks that every binary is a Linux shared object for the machine it was built for and fails if one is missing.
 #
@@ -72,6 +73,10 @@ if [ -f "$bridge" ]; then
     cp -a "$bridge" "$stage/Claude connector (optional)/PureSheenBridge"
     chmod +x "$stage/Claude connector (optional)/PureSheenBridge"
     check "$stage/Claude connector (optional)/PureSheenBridge"
+fi
+# The connector answers to any MCP client, not only Claude; the note says so and gives the setup.
+if [ -f "$root/docs/claude-connector.md" ]; then
+    cp "$root/docs/claude-connector.md" "$stage/Claude connector (optional)/About the connector (any MCP client).txt"
 fi
 
 cp "$root/installer/Linux-How-to-install.txt" "$stage/How to install.txt"

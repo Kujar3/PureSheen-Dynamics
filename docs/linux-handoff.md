@@ -259,7 +259,10 @@ Registrierungsdatei im Einstellungsordner, deshalb lauscht das Plugin nur auf `1
 Verbindungen zugleich.
 
 Alles davon steht jetzt in `docs/claude-connector.md` (englisch, neben dem README-Abschnitt „Working with Claude“),
-davor war es nur im Code kommentiert. Die zwei Menüpunkte unter Optionen > Claude setzen übrigens genau das aufs
+davor war es nur im Code kommentiert. Die Datei liegt im Paket und in der Mac-Streuordner neben dem Helfer
+(„About the connector (any MCP client).txt“); in den Windows-Klemmblock der Manuell-Zip kam ein Satz dazu, der
+Zip-Eintrag der Datei selbst nicht (PowerShell hier nicht ausführbar). Beim Linux-Text strich eine Zeile, die
+„der Helfer braucht Python 3“ behauptete — `ldd` am Helfer zeigt nur libc, libm, libstdc++. Die zwei Menüpunkte unter Optionen > Claude setzen übrigens genau das aufs
 Klemmbrett, was auch ein anderer Klient braucht: einen `mcpServers`-Block.
 
 ## Noch zu tun, in sinnvoller Reihenfolge

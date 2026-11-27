@@ -146,11 +146,15 @@ The "?" button in the top-right corner of the plugin explains everything.
 function How-To-Install-Text ($p) {
     $claude = if ($p.id -ne "suite") { "" } else { @"
 
-Claude connector (optional, only if you use Claude Desktop or Claude Code)
+Claude connector (optional, only if you work with an AI assistant)
 The folder "Claude connector (optional)" holds PureSheenBridge.exe, the one program in
-this zip. You only need it to let Claude control the plugin, and you can leave it out.
-To use it, copy it to %APPDATA%\PureSheen Dynamics, then in the plugin use Options >
-Claude: turn on "Allow Claude to connect" and copy the setup for your Claude app.
+this zip. You only need it to let an AI assistant control the plugin, and you can leave it
+out. To use it, copy it to %APPDATA%\PureSheen Dynamics, then in the plugin use Options >
+Claude: turn on "Allow Claude to connect" and copy the setup for your Claude app. It
+is an ordinary MCP server, so programs other than Claude (Cursor, Windsurf, Codex CLI,
+Gemini CLI, ...) can drive the plugin the same way. What it can change, and how the
+connection is guarded, is written down in docs/claude-connector.md in the source (the link
+is at the end of this file).
 
 "@ }
     @"

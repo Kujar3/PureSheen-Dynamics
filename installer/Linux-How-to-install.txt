@@ -64,9 +64,10 @@ Run ./install-plugin.sh again, or replace the copy inside
 ~/.local/share/PureSheen-Dynamics: the links keep pointing at it. Delete the links and
 that folder to remove everything.
 
-Claude connector (optional, only if you use Claude Desktop or Claude Code)
+Claude connector (optional, only if you work with an AI assistant)
 The folder "Claude connector (optional)" holds PureSheenBridge, a small program that lets
-Claude control the suite. Put it where the plugin looks for it:
+an AI assistant read and change the suite while it runs in your DAW. Put it where the
+plugin looks for it:
 
   mkdir -p ~/.local/share/"PureSheen Dynamics"
   cp "Claude connector (optional)"/PureSheenBridge ~/.local/share/"PureSheen Dynamics"/
@@ -74,7 +75,13 @@ Claude control the suite. Put it where the plugin looks for it:
 
 For all users, use /usr/local/bin/PureSheenBridge instead. Then in the plugin use
 Options > Claude: turn on "Allow Claude to connect" and copy the setup for your Claude
-app. The helper needs Python 3 on the machine that runs it.
+app.
+
+PureSheenBridge is one self-contained program: nothing else has to be installed for it, no
+Python, no .NET, no Node. It is an ordinary MCP server, so programs other than Claude
+(Cursor, Windsurf, Codex CLI, Gemini CLI, ...) drive the plugin just as well - see
+"Claude connector (optional)/About the connector (any MCP client).txt" for the setup, the
+list of what it can do, and what the connection is guarded by.
 
 Licence
 This is free software under the GNU AGPL v3, with no warranty: see LICENSE.txt and
