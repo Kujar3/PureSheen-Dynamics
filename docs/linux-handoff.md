@@ -49,7 +49,7 @@ oder, ohne eigenen Zugang: `git format-patch c1457df..main` bzw.
 | clap-validator, alle 20 CLAPs, `--in-process` | 20× 44 Prüfungen, 0 Fehler. Pro Modul eine Warnung und 11 übersprungen: die Warnung kommt aus `state-invalid-random` (3×1 MB Zufallsbytes, der Wrapper meldet einen erfundenen `plugin_id` — gewollt, prüfen soll nur "kein Absturz"), die Übersprünge sind Note-/FX-Prüfungen für Features, die es bewusst nicht gibt |
 | ProbeTool, Suite / Dynamic EQ / Multiband / Passive EQ | 926 / 198 / 147 / 44 Parameter: 0 Verschiebungen über `set → proc → save → load → proc2 → resave`, Zweitsave byte-identisch |
 | Paket | `dist/PureSheen-Complete-1.3.0-Linux.tar.xz`, 240 MB, 111 Einträge, 43 s |
-| Installierer | aus `build-linux` und aus dem Paketlayout, `--only vst3`, `--only clap`, Update-Lauf, `--system` ohne Root bricht korrekt ab |
+| Installierer | aus `build-linux` und aus dem Paketlayout, je 20 VST3 + 20 CLAP (40 Kopien in der Ablage), `--only vst3`, `--only clap`, Update-Lauf ohne `.old`-/`.new`-Reste und ohne gebrochene Links, `--system` ohne Root bricht korrekt ab, `--from /tmp/nope` bricht ab; ein verlinktes Modul besteht `clap-validator` |
 
 ## Buildumgebung: so sieht sie hier aus
 
@@ -94,14 +94,30 @@ Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
 ## Nachbau der Prüfungen
 
     cd build-linux && ./CoreTests
-    ./PureSheenDev_artefacts/Release/PureSheenDev selftest
+    ./PureSheenDev_artefacts/Release/PureSheenDev selftest        # 386, dauern etwa 200 s
     ./PureSheenDev_artefacts/Release/PureSheenDev bridgetest
-    python3 ../tools/bridge/test_bridge.py
+    ./PureSheenDev_artefacts/Release/PureSheenDev importtest
+    ./PureSheenDev_artefacts/Release/PureSheenDev automationtest
+    # Der Verbindungstest braucht beide Programme als Argumente (im Repo-Ordner aufrufen):
+    python3 ../tools/bridge/test_bridge.py \
+      ./PureSheenBridge_artefacts/Release/PureSheenBridge \
+      ./PureSheenDev_artefacts/Release/PureSheenDev
     # pluginval. Kein xvfb-run installiert; ein Bildschirm läuft schon (DISPLAY=:10.0),
-    # und der CI-Schritt benutzt denselben Aufruf ohne Starter:
-    /tmp/psprobe/pluginval/pluginval --validate --strictness-level 10 --timeout-ms 30000 \
+    # und der CI-Schritt benutzt denselben Aufruf ohne Starter. Der Pfad ist das LETZTE
+    # Argument; mit --validate davor antwortet pluginval "Expected a plugin path for the
+    # --validate option" und prüft nichts.
+    /tmp/psprobe/pluginval/pluginval --strictness-level 10 --timeout-ms 30000 \
       --output-file /tmp/pluginval-suite.txt \
       "build-linux/PureSheen_artefacts/Release/VST3/PureSheen Dynamics.vst3"
+    # pluginval über alle zwanzig VST3 (erkennt nur den Ordner der .vst3, nicht ihren Inhalt —
+    # deshalb ls -d, sonst landet "Contents" als Pluginpfad):
+    while IFS=, read -r id name _; do [ -n "$id" ] || continue
+      if [ "$id" = suite ]; then t=PureSheen; else t="PureSheen_$id"; fi
+      plug=$(ls -d "build-linux/${t}_artefacts/Release/VST3/$name.vst3" 2>/dev/null)
+      [ -d "$plug" ] || continue
+      /tmp/psprobe/pluginval/pluginval --strictness-level 10 --timeout-ms 30000 "$plug" \
+        > "/tmp/pv-$id.log" 2>&1; echo "$id $(tail -1 "/tmp/pv-$id.log")"
+    done < <(tail -n +2 installer/products.csv)
     # pluginval niemals laufen lassen, während ninja an derselben .so schreibt: die halbfertige
     # Datei lädt, und der Bericht lautet "No types found" statt einem echten Ergebnis.
     # clap-validator, alle 20, über die Produktliste:
@@ -110,10 +126,13 @@ Hilfsmittel, die in `/tmp/psprobe` liegen (ebenfalls neu zu holen):
       /tmp/psprobe/clapval/clap-validator validate --in-process \
         "build-linux/${t}_artefacts/Release/CLAP/$name.clap" 2>&1 | grep "tests run"
     done < <(tail -n +2 installer/products.csv)
+    # Zustand hin und zurück, ohne einen Wirt: ProbeTool (diagnostisch, wird nicht ausgeliefert).
+    build-linux/ProbeTool_artefacts/Release/ProbeTool "<plugin.clap>" --random --process
+    build-linux/ProbeTool_artefacts/Release/ProbeTool "<plugin.clap>" --list   # Parameter ansehen
 
     bash scripts/package-linux.sh build-linux dist     # -> dist/PureSheen-Complete-1.3.0-Linux.tar.xz
     bash scripts/install-plugin.sh                     # oder --from dist/PureSheen-Complete-<version>-Linux
-    # Probefahrt ohne den echten Rechner anzufassen:
+    # Probefahrt ohne den echten Rechner anzufassen: danach 20 verlinkte VST3 und 20 CLAP.
     HOME=/tmp/fakehome bash scripts/install-plugin.sh --from <ordner>
 
 ## Sitzung 2: der eine Parameter, der einen Zustand nicht überlebte
@@ -187,6 +206,34 @@ geknickte (stepped) Parameter nur ganze Zahlen — ein 0,03 für einen Schalter 
 den kein Host senden kann, und das Schnappen beim Laden wäre ein vom Werkzeug erfundener
 Fehler.
 
+## Nachtrag: der Installierer kannte nur die Suite
+
+Das Paket legt zwanzig Module in `VST3/` und `CLAP/`, `install-plugin.sh` aber hatte einen
+festen Pfad auf `PureSheen Dynamics.vst3` / `.clap`. Ein Wirt, der `~/.vst3` durchsucht, fand
+damit **ein** Plugin; die neunzehn Einzelmodule lagen im Paket, ohne Weg hin. Ebenso in einer
+build-Umgebung: dort liegt jedes Ziel in seinem eigenen `<target>_artefacts/Release`, der
+Skriptansatz nahm den ersten Treffer (`PureSheen_artefacts/Release`) und ließ alles andere
+liegen — meldete "1 plugin staged", obwohl 40 Dateien da waren.
+
+Jetzt: `scripts/install-plugin.sh` sammelt erst alle Wurzeln (`$from` und
+`$from/*_artefacts/Release`, jeweils `VST3/` und `CLAP/`) und installiert jede gefundene
+`.vst3` und `.clap` nach dem bisherigen Muster — eine Kopie in `~/.local/share/PureSheen-
+Dynamics`, Symlinks in alle Suchordner, altes Glied bleibt bis das neue sitzt. Die Reihenfolge
+ist Suite zuerst, dann alphabetisch nach Ziel. Das Connector-Hilfsprogramm wird jetzt auch aus
+dem Paketlayout gefunden (`Claude connector (optional)/PureSheenBridge`), nicht nur aus dem
+build-Ordner.
+
+Geprüft mit einem leeren `HOME` (`HOME=/tmp/ih bash scripts/install-plugin.sh …`): Paketlayout
+und build-Verzeichnis ergeben je 20 VST3 + 20 CLAP, 40 Kopien in der Ablage, ein
+Hilfsprogramm; `--only vst3` und `--only clap` je 20; zweiter Lauf (Update) ohne `.old`-,
+`.new`-Reste und ohne gebrochene Links; ein nicht vorhandener Ordner und `--system` ohne Root
+brechen mit Meldung ab. Ein über den Link installiertes Modul besteht `clap-validator validate
+--in-process` (44 Prüfungen, 0 Fehler) — der Link ist also für Wirte sichtbar und benutzbar.
+
+Nicht geändert: `scripts/install-plugin.ps1` (Windows) installiert weiterhin nur die Suite, und
+die macOS-Pakete kennen kein Skript zum Ablegen — dort liegt die Anleitung als Textdatei im
+Paket. Nachziehen, wenn die Einzelmodule auf Windows genauso erreichbar sein sollen.
+
 ## Noch zu tun, in sinnvoller Reihenfolge
 
 1. **Warnungen vor `-Werror`.** 560 Stellen, davon 389 `-Wfloat-equal`, dazu
@@ -201,7 +248,9 @@ Fehler.
    `#if JUCE_LINUX` bzw. in sharedem Code (`PluginState.cpp`) — der zweite Teil braucht
    einen Lauf der bestehenden Workflows, bevor er auf den Mac-Zweig trifft.
 4. **Verpackungsformen.** `.deb` (oder AppImage/Flatpak) für Rechnerpflege; die
-   jetzige Grundlage (Streuordner + `install-plugin.sh`) funktioniert ohne sie.
+   jetzige Grundlage (Streuordner + `install-plugin.sh`, seit dem Nachtrag alle zwanzig
+   Module) funktioniert ohne sie. Auf Windows dieselbe Installation auf alle Module
+   nachziehen, falls gewünscht.
 5. **Optionen, nicht angefangen:** LV2/LADSPA, natives ARM64, eine Seite
    `docs/linux-support.md` im Repo (die gibt es nicht; die Anleitung für Anwendende ist
    `installer/Linux-How-to-install.txt` im Paket, englisch wie die macOS-Version).

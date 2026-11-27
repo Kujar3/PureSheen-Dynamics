@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Installs the Linux build the way scripts/install-plugin.ps1 installs the Windows build: one copy of the plugin in a
+# Installs the Linux build the way scripts/install-plugin.ps1 installs the Windows build: one copy of each plugin in a
 # staging folder, and a symbolic link to it in every folder the hosts scan, so an update replaces one copy.
+# Every module the build or package holds is installed (the suite plus the nineteen single modules), because a host
+# that scans these folders should find all of them, not only the suite.
 #
 #   scripts/install-plugin.sh [--from DIR] [--dest-root DIR] [--system] [--only vst3|clap]
 #
@@ -26,7 +28,7 @@ while [ $# -gt 0 ]; do
         --dest-root) destRoot="$2"; shift 2 ;;
         --system) system=1; shift ;;
         --only) only="$2"; shift 2 ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n "2,16p" "$0"; exit 0 ;;
         *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -40,21 +42,35 @@ if [ "$from" != "$root/build-linux" ]; then
     from="$(cd "$wanted" 2>/dev/null && pwd)" || { echo "no such folder: $wanted" >&2; exit 1; }
 fi
 
-# A build directory keeps the plugins in <target>_artefacts/Release; the package keeps them in VST3/ and CLAP/.
-art=""
-for c in "$from/PureSheen_artefacts/Release" "$from"; do
-    if [ -d "$c/VST3" ] || [ -d "$c/CLAP" ]; then art="$c"; break; fi
+# Where the plugins live. The package keeps them in VST3/ and CLAP/ straight away; a build directory keeps each
+# target's plugins in its own <target>_artefacts/Release folder, and there are twenty of those. Every one of them is
+# collected, so a build directory installs all modules just like the package does - taking only the suite's folder
+# left the nineteen single modules in the package with no way to install them.
+roots=()
+for c in "$from" "$from"/*_artefacts/Release; do
+    if [ -d "$c/VST3" ] || [ -d "$c/CLAP" ]; then roots+=("$c"); fi
 done
-if [ -z "$art" ]; then
+if [ ${#roots[@]} -eq 0 ]; then
     echo "No plugins found under $from" >&2
     echo "Build them first:  cmake --build build-linux --target PureSheen_VST3 PureSheen_CLAP" >&2
     exit 1
 fi
+art="${roots[0]}"
 
-vst3="$art/VST3/PureSheen Dynamics.vst3"
-clap="$art/CLAP/PureSheen Dynamics.clap"
-if [ ! -d "$vst3" ] && [ ! -f "$clap" ]; then
-    echo "No PureSheen Dynamics.vst3 / PureSheen Dynamics.clap in $art" >&2
+# Every module that is there, in either layout (a build directory keeps them under
+# <target>_artefacts/Release/VST3 and .../CLAP, the package keeps them in VST3/ and CLAP/). The names hold spaces, so
+# the glob goes into a null-separated array; nullglob only for the length of it, because the rest of the script relies
+# on an unmatched glob being an error rather than nothing.
+vst3All=()
+clapAll=()
+shopt -s nullglob
+for r in "${roots[@]}"; do
+    if [ "$only" != clap ]; then for c in "$r"/VST3/*.vst3; do vst3All+=("$c"); done; fi
+    if [ "$only" != vst3 ]; then for c in "$r"/CLAP/*.clap; do clapAll+=("$c"); done; fi
+done
+shopt -u nullglob
+if [ ${#vst3All[@]} -eq 0 ] && [ ${#clapAll[@]} -eq 0 ]; then
+    echo "No PureSheen *.vst3 / *.clap in $art/VST3 or $art/CLAP" >&2
     echo "Build them first:  cmake --build build-linux --target PureSheen_VST3 PureSheen_CLAP" >&2
     exit 1
 fi
@@ -121,22 +137,29 @@ linkInto() {
     echo "  linked $dir/$name"
 }
 
-echo "Installing from $art"
+echo "Installing from $from"
+echo "read ${#roots[@]} plugin folder(s)"
 echo "Plugins go to $stage"
 
-if [ "$only" != clap ] && [ -d "$vst3" ]; then
-    installCopy "$vst3" "PureSheen Dynamics.vst3"
-    for d in "${vst3Dirs[@]}"; do linkInto "$d" "$stage/PureSheen Dynamics.vst3" "PureSheen Dynamics.vst3"; done
-fi
-
-if [ "$only" != vst3 ] && [ -f "$clap" ]; then
-    installCopy "$clap" "PureSheen Dynamics.clap"
-    for d in "${clapDirs[@]}"; do linkInto "$d" "$stage/PureSheen Dynamics.clap" "PureSheen Dynamics.clap"; done
-fi
+count=0
+for src in "${vst3All[@]}"; do
+    name="$(basename "$src")"
+    installCopy "$src" "$name"
+    for d in "${vst3Dirs[@]}"; do linkInto "$d" "$stage/$name" "$name"; done
+    count=$((count + 1))
+done
+for src in "${clapAll[@]}"; do
+    name="$(basename "$src")"
+    installCopy "$src" "$name"
+    for d in "${clapDirs[@]}"; do linkInto "$d" "$stage/$name" "$name"; done
+    count=$((count + 1))
+done
+echo "$count plugin(s) staged in $stage"
 
 # The Claude connector: the plugin looks for the helper in /usr/local/bin or next to its registration folder
 # (src/plugin/Bridge.cpp, findHelper), so put it in whichever of those this install can write to.
 bridge="$from/PureSheenBridge_artefacts/Release/PureSheenBridge"
+[ -f "$bridge" ] || bridge="$from/Claude connector (optional)/PureSheenBridge"   # the layout of the Linux package
 [ -f "$bridge" ] || bridge="$art/../PureSheenBridge_artefacts/Release/PureSheenBridge"
 if [ -f "$bridge" ]; then
     helperDir="$dataHome/PureSheen Dynamics"
