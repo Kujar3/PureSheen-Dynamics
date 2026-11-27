@@ -6,27 +6,32 @@ Die Messwerte selbst stehen in `docs/linux-deploy-analyse.md` (197 Zeilen, mitge
 ## Kurzfassung
 
 Linux läuft. Kein CMake-Wechsel, keine Ports in `src/` außer einer Stelle. Alles gebaut:
-20 VST3, 20 CLAP, Standalone, Connector-Helfer. Alle Tests grün, pluginval grün,
-clap-validator grün — auch der eine Parameter, der in Sitzung 1 noch hängen geblieben war
-(Sitzung 2, unten). Verbleibende Arbeit: Warnungen aufräumen, pluginval-Berichte für alle
-20 VST3, und Verpackungsformen für Verwaltungen (`.deb`, AppImage).
+20 VST3, 20 CLAP, Standalone, Connector-Helfer. Alle Tests grün, und die Wirte-Prüfer sind
+über **alle** Produkte gelaufen: pluginval Strenge 10 20× SUCCESS, clap-validator 20× 44
+Prüfungen 0 Fehler — auch der eine Parameter, der in Sitzung 1 noch hängen geblieben war
+(Sitzung 2, unten). Verbleibende Arbeit: Warnungen aufräumen, ein echter CI-Lauf mit den
+Prüfern, und Verpackungsformen für Verwaltungen (`.deb`, AppImage).
 
 ## Repo-Zustand
 
-Vier neue Commits auf `main`, dazu **ein ungecommitteter Fix** (Zustands-Rundlauf, unten);
-Arbeitsbereich sonst sauber, **nichts gepusht**. `origin` ist
+Zehn Commits auf `main` (sechs aus Sitzung 1, fünf aus Sitzung 2, davon einer nur Doku);
+Arbeitsbereich sauber, **nichts gepusht**. `origin` ist
 `https://github.com/Kujar3/PureSheen-Dynamics.git`, das Repo gehört nicht uns.
 
+    917da4c Linux: the installer installs every module the package ships, not only the suite
+            scripts/install-plugin.sh
+    cb74dd9 Linux: the CI pluginval step never validated a plugin, and the full checker sweep
+            .github/workflows/linux.yml
+    77e0177 Linux: the pluginval command as it actually runs, and the half-written .so trap
+    4735107 Linux: the state round trip is closed, with the route that found it
+    bbe1260 Linux: a saved state reloads exactly what the host reads
+            src/plugin/PluginState.cpp  src/plugin/PluginProcessor.cpp
+            tools/clapstate/ProbeTool.cpp  CMakeLists.txt
+    b6cf0db Linux: handover notes for the next session
     04398dc Linux: what the port costs, with the numbers measured today
-            docs/linux-deploy-analyse.md                    +197
     add3460 Linux: CI builds, tests, packages and uploads the plugins
-            .github/workflows/linux.yml                     +196
     2b5f568 Linux: packaging and installing a complete build
-            scripts/package-linux.sh                         +88
-            scripts/install-plugin.sh                       +156
-            installer/Linux-How-to-install.txt               +82
     51a37b4 Linux: the connector helper looks next to the settings file, and in /usr/local/bin
-            src/plugin/Bridge.cpp                            +15 -1
 
 Plan für später (bewusst noch nicht gemacht): eigener Fork, dann
 
@@ -74,7 +79,7 @@ Neustart von vorn:
     # Linkerpfad braucht die extrahierten Bibliotheken:
     LIBRARY_PATH=/tmp/psprobe/prefix/usr/lib/x86_64-linux-gnu ninja -C build-linux -j 6 PureSheenSingles
 
-Wichtig: `-j 6` statt `-j 24`. Ein anderer Prozess (ein LLM mit 55 GB) belegt den Rechner;
+Wichtig: `-j 6` statt `-j 24` (beim Neubau mit LTO hier: `-j 2`). Ein anderer Prozess (ein LLM mit 55 GB) belegt den Rechner;
 bei voller Parallelität bleiben ~2 GB übrig und LTO-Links bringen 0-Byte-Ausgaben oder
 abgebrochene Builds. Die LTO-Warnung `using serial compilation of 128 LTRANS jobs` ist
 normal, aber teuer an Speicher; `PURESHEEN_LINK_JOBS=2` in der CI ist die Antwort dort.
@@ -142,7 +147,7 @@ immer derselbe Parameter —
 
     Match EQ Low Cutoff (B) (meq.b.lo, clap id 3711867268)   20.00 (0.0000) vs 20.04 (0.0734)
 
-Der Validator sagt nur, dass der gespeichte Zustand nicht wieder herauskommt, nicht an
+Der Validator sagt nur, dass der gespeicherte Zustand nicht wieder herauskommt, nicht an
 welchem Schritt der Wert verschwindet. Entschieden ist die Frage mit einem kleinen
 eigenen CLAP-Host: `tools/clapstate/ProbeTool.cpp` (Ziel `ProbeTool`, nur POSIX, dlopen auf
 eine fertige `.clap`, ohne JUCE — er sieht das Plugin genau wie eine DAW). Er setzt Werte,
@@ -165,7 +170,7 @@ identisch und wurde nicht gesetzt. Auf einer logarithmischen Kurve ist ein Absta
 plain-Werten am flachen Ende maßstabslos groß und am steilen viel zu klein. Jetzt wird die
 Toleranz auf der Kurve gemessen, die auch der Host adressiert (`|norm(a) − norm(b)| ≤
 1e-5`, dieselbe Formel wie `range.setSkewForCentre`); lineare Bereiche behalten ihr
-verhalten. Nebenbei ist damit ein Wert am unteren Rand nicht mehr "gleich", der eine
+Verhalten. Nebenbei ist damit ein Wert am unteren Rand nicht mehr "gleich", der eine
 echte Stufe weiter ist — bei 20 Hz ist 1 ULP = 1,9e-6 Hz = 7e-7 des 0..1-Bereichs.
 
 Ursache B — `writeReloadStableValues` in `src/plugin/PluginProcessor.cpp`. Der gespeicherte
@@ -188,13 +193,20 @@ bestand alle Prüfungen auch vor dem Fix.
 
 Ergebnis nach Neubau, mit demselben Werkzeugstand:
 
-- `clap-validator validate` Suite: 44 Prüfungen, **0 Fehler**, 1 Warnung, 11 übersprungen
-  (Note-/FX-Prüfungen; das Feature gibt es bewusst nicht). Vorher: 3 FAILED
-  (state-reproducibility basic / byte-exact / buffered).
+- `clap-validator validate` Suite: 44 Prüfungen, **0 Fehler**, 1 Warnung, 11 übersprungen.
+  Die Warnung stammt aus `state-invalid-random` (der Wrapper meldet einen erfundenen
+  `plugin_id` in 3×1 MB Zufallsbytes — genau das will die Prüfung: kein Absturz), die
+  Übersprünge sind Note-/FX-Prüfungen für Features, die es bewusst nicht gibt. Vorher: 3
+  FAILED (state-reproducibility basic / byte-exact / buffered).
 - `clap-validator validate` `PureSheen Match EQ`: 0 Fehler.
+- `clap-validator validate`, alle 20 CLAPs: 20× 44 Prüfungen, 0 Fehler.
+- pluginval Strenge 10, alle 20 VST3: 20× SUCCESS, je 25 Prüfgruppen.
 - `ProbeTool --random --process --repeat 2` auf der Suite: 926 Parameter, 0 echte
-  Verschiebungen, Zustand nach dem zweiten Durchlauf byte-identisch.
-- `PureSheenDev selftest`: 386 Prüfen, 0 Fehler (230 s); `CoreTests` unverändert grün.
+  Verschiebungen, Zustand nach dem zweiten Durchlauf byte-identisch. Bei Dynamic EQ,
+  Multiband und Passive EQ ebenso (198 / 147 / 44 Parameter).
+- `PureSheenDev selftest`: 386 Selbsttests, 0 Fehler (200 s); `CoreTests` 709,
+  `bridgetest` 128, `importtest`, `automationtest` 99 und `tools/bridge/test_bridge.py` 696
+  alle fehlerfrei — der Verbindungstest lief dabei zum ersten Mal überhaupt.
 
 Eine Restverschiebung, bewusst nicht behoben: drei Parameter kehren aus dem Zustand um
 5–6 ULP zurück (≈ 2e-8 im normierten Wert, angezeigter Text identisch). Der Rundlauf
@@ -287,10 +299,12 @@ Paket. Nachziehen, wenn die Einzelmodule auf Windows genauso erreichbar sein sol
 ## Neuer Anfang: was zuerst lesen, welche Befehle dann
 
 1. Diese Datei, dann `docs/linux-deploy-analyse.md` (Messwerte und Begründungen).
-2. `git log --oneline -7`, `git status --short` — die ersten fünf Commits sind Sitzung 1,
-   `bbe1260` und `4735107` sind der Zustandsfix und seine Notiz aus Sitzung 2.
+2. `git log --oneline -12`, `git status --short` — die Commits bis `b6cf0db` sind Sitzung 1,
+   `bbe1260` (Zustandsfix), `4735107` und `77e0177` (Notizen), `cb74dd9` (Prüflauf und der
+   kaputte CI-pluginval-Schritt) und `917da4c` (Installierer für alle Module) sind Sitzung 2.
 3. Prüfen, ob `/tmp/psprobe` noch da ist (`ls /tmp/psprobe`). Wenn nicht: Abschnitt
    „Buildumgebung“ von oben. `build-linux/` (1,2 GB) und `dist/` (987 MB) sind
    gitignore-abgedeckt und überleben, solange nicht gelöscht wird.
-4. Erste Aufgabe ist Aufgabe 1 oben (Warnungen). Der CLAP-Zustand ist entschieden; wer ihn
-   nachprüfen will: `ninja ProbeTool` und die `clap-validator`-Zeilen oben.
+4. Erste Aufgabe ist Aufgabe 1 oben (Warnungen). Der CLAP-Zustand ist entschieden; alle zwanzig
+   Wirte-Prüfungen sind gelaufen und grün. Wer den Zustand nachprüfen will: `ninja ProbeTool`
+   und die `clap-validator`-Zeilen oben.
