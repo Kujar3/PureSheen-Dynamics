@@ -32,15 +32,21 @@ The standalone app (optional)
 "PureSheen Dynamics.app" runs the suite without a DAW. Copy it to Applications, then
 in Terminal:  xattr -dr com.apple.quarantine "/Applications/PureSheen Dynamics.app"
 
-Claude connector (optional, only if you use Claude Desktop or Claude Code)
+Claude connector (optional, only if you work with an AI assistant)
 The folder "Claude connector (optional)" holds PureSheenBridge, a small program that lets
-Claude control the suite. Make a folder named "PureSheen Dynamics" inside Applications,
-copy PureSheenBridge into it, and in Terminal:
+an AI assistant read and change the suite while it runs in your DAW. Make a folder named
+"PureSheen Dynamics" inside Applications, copy PureSheenBridge into it, and in Terminal:
 
   xattr -d com.apple.quarantine "/Applications/PureSheen Dynamics/PureSheenBridge"
 
 Then in the plugin use Options > Claude: turn on "Allow Claude to connect" and copy the
 setup for your Claude app.
+
+PureSheenBridge is one self-contained program: nothing else has to be installed for it. It
+is an ordinary MCP server, so programs other than Claude (Cursor, Windsurf, Codex CLI,
+Gemini CLI, ...) drive the plugin just as well - see "Claude connector (optional)/About
+the connector (any MCP client).txt" for the setup, the list of what it can do, and what
+the connection is guarded by.
 
 To update, replace what you copied. To remove, delete it.
 

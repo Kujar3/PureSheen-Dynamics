@@ -83,7 +83,35 @@ bool sameValue (int index, float a, float b) noexcept
     const auto& s = ps::paramSpecs()[(size_t) index];
     if (s.kind != ps::ParamKind::Float)
         return std::lround (a) == std::lround (b);
-    return std::abs (a - b) <= 1.0e-5f * (s.maxValue - s.minValue);
+
+    // The tolerance is a hundred-thousandth of the range, and it has to be measured on the curve the host uses.
+    // A linear range has one, so 1e-5 * (max - min) plain is both that fraction and what was always used. A
+    // skewed range has it in the normalised form: an absolute distance of the span is far too wide at the flat
+    // end and far too narrow at the steep one. On 20 Hz .. 20 kHz (the Match EQ low cutoff) 0.2 Hz is a tenth of
+    // the host's whole 0..1 range, so a stored low cutoff within 0.2 Hz of the default counted as "already set"
+    // and the state did not reload (clap-validator: state-reproducibility).
+    const double span = (double) s.maxValue - (double) s.minValue;
+    if (! (span > 0.0))
+        return false;
+
+    if (s.skewCentre <= (double) s.minValue || s.skewCentre >= (double) s.maxValue)
+        return std::abs ((double) a - (double) b) <= 1.0e-5 * span;   // linear: the range is the curve
+
+    // Same curve as the parameter's JUCE range (range.setSkewForCentre), so both sides compare the position the
+    // host addresses. Near the bottom of a log range this is exacting on purpose: an ulp of the plain value there
+    // is a real change of the parameter (1.9e-6 Hz at 20 Hz is 7e-7 of 0..1), and 1e-5 absorbs a host round trip.
+    const double lo = (double) s.minValue, hi = (double) s.maxValue;
+    const double skew = std::log (0.5) / std::log (((double) s.skewCentre - lo) / span);
+    const auto norm = [lo, hi, span, skew] (double v)
+    {
+        const double x = (std::min (std::max (v, lo), hi) - lo) / span;
+        if (x <= 0.0)
+            return 0.0;
+        if (x >= 1.0)
+            return 1.0;
+        return std::pow (x, skew);
+    };
+    return std::abs (norm ((double) a) - norm ((double) b)) <= 1.0e-5;
 }
 
 bool sameState (const FullState& a, const FullState& b, bool compareOrder) noexcept

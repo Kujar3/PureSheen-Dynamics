@@ -60,19 +60,27 @@ constexpr double kGestureSettleMs = 250.0;
 constexpr double kStuckGestureMs = 10000.0;   // a gesture the host never ended stops blocking the history after 10 s
 constexpr double kHostEchoMs = 500.0;         // a value arriving this soon after a gesture may be the host echoing it
 
-// A loaded value passes through the parameter's normalised form, and a float does not always survive that trip (one
-// ulp on log ranges), so a state saved again after loading would differ from the file it was loaded from. Saves write
-// the fixed point of that trip, which reloads exactly; the live parameter keeps its value.
+// The state has to carry the value the host reads, and JUCE's own tree does not always do that: its parameter listener
+// leaves out a change smaller than the machine epsilon of the value it replaces (relative to that value, so a tenth
+// of a millionth). At the bottom of a steep log range one ulp of the plain value is below that: at 20 Hz it is 1.9e-6
+// against 2.4e-6. The tree then still holds the old value while the host already reads the new one, and a saved state
+// wrote "20" for a parameter the host had at 20.000002 (clap-validator: state-reproducibility). So the save takes the
+// value from the parameter itself. A loaded value passes through the parameter's normalised form, and a float does
+// not always survive that trip (one ulp on log ranges), so a state saved again after loading would differ from the
+// file it was loaded from: saves write the fixed point of that trip, which reloads exactly.
 void writeReloadStableValues (juce::AudioProcessorValueTreeState& apvts, juce::ValueTree& paramsTree)
 {
     static const juce::Identifier idProperty ("id"), valueProperty ("value");
     for (auto child : paramsTree)
         if (auto* p = apvts.getParameter (child[idProperty].toString()))
         {
-            const auto saved = (float) (double) child[valueProperty];
-            auto stable = saved;
+            const auto norm = p->getValue();
+            if (! std::isfinite (norm))
+                continue;
+
+            auto stable = p->convertFrom0to1 (norm);
             // Each trip moves a log-range value by an ulp at most, so it settles within a few dozen trips (worst seen:
-            // 31). The cap only guards a host's save against a rounding cycle; a non-finite value is left alone.
+            // 31). The cap only guards a host's save against a rounding cycle.
             for (int trip = 0; trip < 4096 && std::isfinite (stable); ++trip)
             {
                 const auto next = p->convertFrom0to1 (p->convertTo0to1 (stable));
@@ -80,7 +88,7 @@ void writeReloadStableValues (juce::AudioProcessorValueTreeState& apvts, juce::V
                     break;
                 stable = next;
             }
-            if (! juce::exactlyEqual (stable, saved))
+            if (! juce::exactlyEqual (stable, (float) (double) child[valueProperty]))
                 child.setProperty (valueProperty, stable, nullptr);
         }
 }
@@ -1190,6 +1198,8 @@ void PureSheenProcessor::setStateInformation (const void* data, int size)
     {
         const bool was = d.applying.exchange (true);
         for (size_t i = 0; i < values.size(); ++i)
+            // sameValue skips a parameter that already holds the value. Its tolerance is one hundred-thousandth of the
+            // range on the host's curve, so it never hides a difference the host could read back (see sameValue).
             if (! psplug::sameValue ((int) i, d.raw[i]->load(), values[i]))
                 d.setParam ((int) i, values[i], false);   // a state load is not a user gesture
         d.applying.store (was);

@@ -133,6 +133,10 @@ The modules (drag them in the chain strip to reorder, **Add** for more):
 Claude Desktop or Claude Code can read PureSheen Dynamics' meters and settings and adjust it, over MCP. The single-module
 plugins don't have this.
 
+The connector is an ordinary MCP server, so other AI programs work too - Cursor, Windsurf, Codex CLI, Gemini CLI, anything
+that starts an MCP server over stdin/stdout. `docs/claude-connector.md` has the tool list, the setup for other clients,
+where the files and the on/off switch are, and the guards on the connection.
+
 1. In the plugin, open Options (the sliders button) > Claude and turn on **Allow Claude to connect**. It's off by default.
 2. From the same menu, copy the setup for your Claude app.
    - Claude Desktop: Settings > Developer > Edit Config, merge the copied text into that file, and restart Claude.

@@ -257,3 +257,17 @@ target_include_directories(CoreTests PRIVATE src tests)
 if(MSVC)
     target_compile_options(CoreTests PRIVATE /W4 /permissive-)
 endif()
+
+# ---------------------------------------------------------------------------
+# The small CLAP host that answers "does this parameter value survive a save and load?" (tools/clapstate).
+# clap-validator reports that a saved state does not come back; ProbeTool names the step in which the value moved.
+# POSIX only (dlopen), and it needs no JUCE: the CLAP headers plus dl.
+#   ProbeTool <plugin.clap> [--set name=value] [--random] [--process] [--list] [--dump-state file] ...
+# ---------------------------------------------------------------------------
+if(PS_HAS_CLAP AND NOT MSVC)
+    add_executable(ProbeTool tools/clapstate/ProbeTool.cpp)
+    target_include_directories(ProbeTool PRIVATE "${PURESHEEN_CLAP_EXT_PATH}/clap-libs/clap/include")
+    target_compile_options(ProbeTool PRIVATE -Wall -Wextra)
+    target_link_libraries(ProbeTool PRIVATE dl)
+    set_target_properties(ProbeTool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/ProbeTool_artefacts/$<CONFIG>")
+endif()

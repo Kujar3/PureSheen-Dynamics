@@ -1,0 +1,201 @@
+# Linux build: every plugin as VST3 and CLAP (x86_64), the standalone app and the Claude connector, in one .tar.xz
+# (scripts/package-linux.sh). Run it from the Actions tab ("Run workflow"); a version tag runs it too. The tarball is
+# the run's artifact. The tests run on the same machine: CoreTests, the processor self-test and the connector tests.
+# Audio Units do not exist on Linux, so there is no auval step; pluginval and clap-validator run only when the run is
+# started with them switched on (they report problems the tests below do not see).
+name: Linux build
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugins:
+        description: "Build, package and check the plugins (off: only the tests, about 30 minutes)"
+        type: boolean
+        default: true
+      validators:
+        description: "Run pluginval and clap-validator on the built plugins (finds problems, does not fail the run)"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      JUCE_TAG: 8.0.16-security
+      # clap-juce-extensions main @ 2026-10-06, clap 1.2.7 (the commit scripts/fetch_clap.bat pins)
+      CJE_COMMIT: 7adee3a1bd4684d4caa5601100e364abccff4b4d
+      # The runner has 4 cores: speed checks print their numbers but do not fail (tests/TestFramework.h).
+      PURESHEEN_SLOW_MACHINE: "1"
+      # clap-validator @ v0.4.1-127-g152b982, the build the Linux check was run with (see docs/linux-deploy-analyse.md)
+      CLAPVAL_COMMIT: 152b982
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch JUCE and clap-juce-extensions
+        run: |
+          git clone --depth 1 --branch "$JUCE_TAG" https://github.com/juce-framework/JUCE.git third_party/JUCE
+          git clone https://github.com/free-audio/clap-juce-extensions.git third_party/clap-juce-extensions
+          git -C third_party/clap-juce-extensions -c advice.detachedHead=false checkout "$CJE_COMMIT"
+          git -C third_party/clap-juce-extensions submodule update --init --recursive
+          git -C third_party/clap-juce-extensions apply "$GITHUB_WORKSPACE/scripts/clap-juce-extensions-state-rescan.patch"
+
+      # The apt list is what JUCE 8 needs to build a plugin with an interface on Ubuntu 24.04 (ALSA, FreeType,
+      # fontconfig and the X11 pieces it dlopens at run time); ninja, ccache and pkg-config are the build tools.
+      - name: Install Ninja, ccache and the Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache pkg-config \
+            libasound2-dev libfreetype-dev libfontconfig-dev libgl-dev \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxinerama-dev libxcursor-dev
+
+      # A full build takes about an hour and a half on the runner; ccache keeps the objects between runs (the newest
+      # cache is restored). It is saved even when the build fails, so a fix-and-rerun only compiles what changed.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-
+
+      - name: Configure
+        run: |
+          ccache --set-config=max_size=5G
+          ccache --zero-stats
+          # -DPURESHEEN_LINK_JOBS keeps the LTO links from running several at once: each one wants several gigabytes,
+          # and the runner has 16 GB for the whole machine.
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPURESHEEN_LINK_JOBS=2
+
+      # The test tools first, and the tests right after them: a failure shows before the plugins take their hour.
+      - name: Build the tests and the connector
+        id: tools
+        run: cmake --build build-linux --target CoreTests PureSheenDev PureSheenBridge
+
+      # One step per tool, each run whatever the others did, so one failure does not hide the rest.
+      - name: CoreTests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: build-linux/CoreTests
+
+      - name: Processor self-test (and the single-module plugins)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: build-linux/PureSheenDev_artefacts/Release/PureSheenDev selftest
+
+      - name: Connector test in the processor
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: build-linux/PureSheenDev_artefacts/Release/PureSheenDev bridgetest
+
+      - name: Import test
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: build-linux/PureSheenDev_artefacts/Release/PureSheenDev importtest
+
+      - name: Connector helper end to end
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          python3 tools/bridge/test_bridge.py "$GITHUB_WORKSPACE/build-linux/PureSheenBridge_artefacts/Release/PureSheenBridge" \
+            "$GITHUB_WORKSPACE/build-linux/PureSheenDev_artefacts/Release/PureSheenDev"
+
+      # Built whatever the tests said (the job still fails if one did); a manual run can leave the plugins out.
+      - name: Build the plugins
+        id: plugins
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.plugins) }}
+        run: |
+          cmake --build build-linux --target PureSheen_VST3 PureSheen_CLAP PureSheen_Standalone PureSheenSingles
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Package
+        id: package
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: bash scripts/package-linux.sh build-linux dist
+
+      - name: Upload the tarball
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureSheen-Linux
+          path: dist/*.tar.xz
+          if-no-files-found: error
+
+      # The two official plugin checkers. They are switched on per run, because pluginval's editor tests need a screen
+      # (xvfb supplies one) and clap-validator currently reports one known state round-trip problem; the step reports
+      # and uploads what the checkers said without turning the run red, so the packaging is still checked daily.
+      - name: Fetch the plugin checkers
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.validators && steps.plugins.outcome == 'success' }}
+        run: |
+          sudo apt-get install -y xvfb unzip
+          curl -fL -o /tmp/pluginval.zip https://github.com/Tracktion/pluginval/releases/download/continuous%2Fintegration/pluginval-Linux.zip
+          unzip -q /tmp/pluginval.zip -d /tmp/pluginval && chmod +x /tmp/pluginval/pluginval* || true
+          git clone https://github.com/free-audio/clap-validator.git third_party/clap-validator
+          git -C third_party/clap-validator -c advice.detachedHead=false checkout "$CLAPVAL_COMMIT"
+          git -C third_party/clap-validator submodule update --init --recursive
+          cmake -S third_party/clap-validator -B clap-validator-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build clap-validator-build --target clap-validator
+
+      - name: pluginval (every VST3)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.validators && steps.plugins.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          failed=0
+          while IFS=, read -r id name _; do
+            [ -n "$id" ] || continue
+            if [ "$id" = "suite" ]; then target="PureSheen"; else target="PureSheen_$id"; fi
+            plug="build-linux/${target}_artefacts/Release/VST3/$name.vst3"
+            [ -d "$plug" ] || continue
+            # pluginval takes the path as the last argument; with "--validate" in front of the other
+            # options it wants the path immediately after it and answers "Expected a plugin path for
+            # the --validate option" for every plugin - which used to look like a passing run here.
+            # The "Completed tests in" check is what keeps a broken invocation from counting as success.
+            if xvfb-run -a /tmp/pluginval/pluginval --strictness-level 10 --timeout-ms 30000 \
+                 --output-file "$GITHUB_WORKSPACE/pluginval-$id.txt" "$plug" > "pluginval-$id.log" 2>&1 \
+               && grep -q "Completed tests in" "pluginval-$id.log"; then
+              echo "pluginval passed: $name"
+            else
+              echo "pluginval FAILED: $name"; tail -n 30 "pluginval-$id.log" "pluginval-$id.txt" 2>/dev/null; failed=1
+            fi
+          done < <(tail -n +2 installer/products.csv)
+          exit $failed
+
+      - name: clap-validator (every CLAP)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.validators && steps.plugins.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          failed=0
+          while IFS=, read -r id name _; do
+            [ -n "$id" ] || continue
+            if [ "$id" = "suite" ]; then target="PureSheen"; else target="PureSheen_$id"; fi
+            plug="build-linux/${target}_artefacts/Release/CLAP/$name.clap"
+            [ -f "$plug" ] || continue
+            if clap-validator-build/clap-validator validate "$plug" > "clap-validator-$id.txt" 2>&1; then
+              echo "clap-validator passed: $name"
+            else
+              echo "clap-validator FAILED: $name"; tail -n 40 "clap-validator-$id.txt"; failed=1
+            fi
+          done < <(tail -n +2 installer/products.csv)
+          exit $failed
+
+      - name: Upload the checker reports
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.validators && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Linux plugin checks
+          path: |
+            pluginval-*.txt
+            pluginval-*.log
+            clap-validator-*.txt

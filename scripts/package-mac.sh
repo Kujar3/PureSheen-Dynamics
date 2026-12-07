@@ -2,7 +2,8 @@
 # Packages a macOS Release build (see .github/workflows/macos.yml) into one zip with every plugin:
 #   <out>/PureSheen-Complete-<version>-macOS.zip
 #     VST3/*.vst3, Components/*.component (Audio Units), CLAP/*.clap, PureSheen Dynamics.app,
-#     Claude connector (optional)/PureSheenBridge, How to install.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt
+#     Claude connector (optional)/PureSheenBridge, its note About the connector (any MCP client).txt,
+#     How to install.txt, LICENSE.txt, THIRD-PARTY-NOTICES.txt
 # Checks that every plugin is universal (arm64 + x86_64) and fails if one is missing.
 #
 #   scripts/package-mac.sh [buildDir=build-mac] [outDir=dist]
@@ -50,6 +51,11 @@ ditto "$suiteArt/Standalone/PureSheen Dynamics.app" "$stage/PureSheen Dynamics.a
 bridge="$build/PureSheenBridge_artefacts/Release/PureSheenBridge"
 universal "$bridge"
 cp "$bridge" "$stage/Claude connector (optional)/PureSheenBridge"
+
+# The connector answers to any MCP client, not only Claude; the note says so and gives the setup.
+if [ -f "$root/docs/claude-connector.md" ]; then
+    cp "$root/docs/claude-connector.md" "$stage/Claude connector (optional)/About the connector (any MCP client).txt"
+fi
 
 cp "$root/installer/macOS-How-to-install.txt" "$stage/How to install.txt"
 cp "$root/LICENSE" "$stage/LICENSE.txt"
