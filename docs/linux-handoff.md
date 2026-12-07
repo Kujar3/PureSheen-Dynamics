@@ -3,6 +3,25 @@
 Stand: 27.11., Sitzung 2. Diese Datei ist der Übergabe-Zustand für eine neue Sitzung.
 Die Messwerte selbst stehen in `docs/linux-deploy-analyse.md` (197 Zeilen, mitgecommittet).
 
+## Sitzung 3 (07.12.) - kurze Fortsetzung
+
+Repo: `linux-port` = 13 Commits über `upstream/main` (`c1457df`; upstream seither unverändert,
+siehe `git log c1457df..upstream/main --oneline` - leer). Fernbedienung: `upstream` = Kujar3,
+`fork` = millerlight/PureSheen-Dynamics. **Nichts gepusht.** Der Zweig ist ein Fast-Forward auf
+dem Fork, PR also ohne Konflikte möglich.
+
+Neu in dieser Sitzung: der State-Roundtrip-Fix (`bbe1260`, `sameValue` tolerante Vergleich
+plus `writeReloadStableValues()` für die 3953 Parameter) und der getrennte Bridge-Pfad
+(`51a37b4`). Gebaut und gelaufen ist davon **nur `CoreTests`**: 709 Prüf-Fälle, 0 Fehler, 0 Warnungen,
+mit dem Fix im Quellbaum. Das sagt wenig - `CoreTests` enthält gar keine JUCE-Quellen
+(`CMakeLists.txt:252`), die drei geänderten Dateien in `src/plugin/` werden dabei nicht kompiliert.
+Offen bleiben damit: `PureSheenDev` (selftest/bridgetest/importtest/automationtest - das fährt die
+State- und Parameter-Tests), `ProbeTool` und clap-validator an den 20 CLAPs, pluginval, und die
+428 gemessenen Fälle der 3953 (`docs/linux-state-bulk-report-2026-11-27.md:117`).
+
+Wichtig für den PR: `linux.yml` und `macos.yml` kennen nur `workflow_dispatch` und Tag-Push
+(`linux.yml:7-20`), **keinen `pull_request`-Trigger**. Ein PR läuft also von selbst gar nicht.
+
 ## Kurzfassung
 
 Linux läuft. Kein CMake-Wechsel, keine Ports in `src/` außer einer Stelle. Alles gebaut:
@@ -58,26 +77,27 @@ oder, ohne eigenen Zugang: `git format-patch c1457df..main` bzw.
 
 ## Buildumgebung: so sieht sie hier aus
 
-Alte Sitzungs-Installation ist **nicht** sauber vorbereitet (kein `-dev`-Paketstand, kein
-sudo). Deshalb liegt alles unter `/tmp/psprobe` — und `/tmp` ist flüchtig. Nach einem
-Neustart von vorn:
+Die Checkout liegen dauerhaft unter `~/JUCE` (früher `/tmp/psprobe` - das war nach einem
+Neustart weg). Holen, aktualisieren, Status:
 
-    mkdir -p /tmp/psprobe && cd /tmp/psprobe
-    git clone --depth 1 --branch 8.0.16-security https://github.com/JUCE-Dev/JUCE.git JUCE
-    # fehlende Entwicklungsdateien ohne root besorgen und auspacken:
-    apt-get download libasound2-dev libfreetype-dev libfontconfig-dev libx11-dev libxext-dev \
-      libxrender-dev libxrandr-dev libxinerama-dev libxcursor-dev libgl-dev x11proto-dev
-    for f in *.deb; do dpkg-deb -x "$f" prefix; done
-    # mit root ginge einfacher:
-    # sudo apt install libasound2-dev libfreetype-dev libfontconfig-dev libx11-dev libxext-dev \
-    #   libxrender-dev libxrandr-dev libxinerama-dev libxcursor-dev libgl-dev x11proto-dev
+    ~/JUCE/installer/setup-juce.sh              # 8.0.16-security und 9.0.6, Links ~/JUCE/8 und ~/JUCE/9
+    ~/JUCE/installer/setup-juce.sh --list       # netzfrei; --update zieht nach, --force holt neu
+
+Entwicklungsdateien: auf Ubuntu 24.04.5 fehlte für den Build nur ein Trio
+
+    sudo apt install libxrandr-dev libxinerama-dev libxcursor-dev
+
+den Rest (ALSA, freetype, fontconfig, X11/Xext/Xrender, GL) bringt das System schon; `x11proto-dev`
+existiert unter diesem Namen, wird aber von der CI-Liste in `.github/workflows/linux.yml:55` gar
+nicht genannt. Ein eigener `prefix/`-Ordner mit `-I`/`-L`-Schaltern ist damit überflüssig.
 
     cmake -G Ninja -S . -B build-linux -DCMAKE_BUILD_TYPE=Release -DPURESHEEN_CLAP=ON \
-      -DJUCE_PATH=/tmp/psprobe/JUCE \
-      -DCMAKE_C_FLAGS="-I/tmp/psprobe/prefix/usr/include -I/tmp/psprobe/prefix/usr/include/x86_64-linux-gnu" \
-      -DCMAKE_CXX_FLAGS="-I/tmp/psprobe/prefix/usr/include -I/tmp/psprobe/prefix/usr/include/x86_64-linux-gnu"
-    # Linkerpfad braucht die extrahierten Bibliotheken:
-    LIBRARY_PATH=/tmp/psprobe/prefix/usr/lib/x86_64-linux-gnu ninja -C build-linux -j 6 PureSheenSingles
+      -DJUCE_PATH=$HOME/JUCE/8
+    cmake --build build-linux --target CoreTests -j 6
+
+Zeigt `build-linux/CMakeCache.txt` noch ein altes `JUCE_PATH` (z.B. `/tmp/psprobe/JUCE`), hilft
+`rm -rf build-linux/JUCE` plus ein neuer Configure-Lauf - der übrige Buildordner bleibt benutzbar
+(`juceaide` ist der eingeklemmte Unterbau mit eigenem Cache).
 
 Wichtig: `-j 6` statt `-j 24` (beim Neubau mit LTO hier: `-j 2`). Ein anderer Prozess (ein LLM mit 55 GB) belegt den Rechner;
 bei voller Parallelität bleiben ~2 GB übrig und LTO-Links bringen 0-Byte-Ausgaben oder
